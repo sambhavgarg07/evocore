@@ -1,0 +1,8 @@
+import React, { useState } from "react";
+function Settings({user,setUser}){
+  const [saved,setSaved]=useState(false);
+  function save(){setSaved(true);setTimeout(()=>setSaved(false),1800)}
+  return <div className="page-panel"><div className="page-head"><div><h1>Settings</h1><p>Keep your profile and learning preferences up to date.</p></div></div><div className="settings-grid"><section className="settings-card"><div><small>PROFILE</small><h2>About you</h2><p>This is the information EVОCORE uses to make your experience feel more personal.</p></div><label>Display name<input value={user.name} onChange={e=>setUser({...user,name:e.target.value})}/></label><label>College email<input value={user.email} onChange={e=>setUser({...user,email:e.target.value})}/></label><button className="primary" onClick={save}>{saved?"Saved ✓":"Save changes"}</button></section><section className="settings-card"><div><small>EXPERIENCE</small><h2>Learning preferences</h2><p>Small choices that keep EVОCORE comfortable to use.</p></div><div className="setting-row"><div><b>Daily quest reminders</b><span>Get a gentle nudge when you haven’t started today’s quest.</span></div><button className="toggle on"><i></i></button></div><div className="setting-row"><div><b>University leaderboard</b><span>Show your campus ranking on the home dashboard.</span></div><button className="toggle on"><i></i></button></div><div className="setting-row"><div><b>Compact notifications</b><span>Keep alerts brief and focused.</span></div><button className="toggle"><i></i></button></div></section></div></div>
+}
+
+export default Settings;
