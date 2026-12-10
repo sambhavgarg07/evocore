@@ -1,23 +1,159 @@
 import React from "react";
 import Logo from "../components/Logo";
-import { universities, branches, specializations, medicalCourses } from "../data/projectData";
-function Onboarding({user,setUser,step,setStep,onDone,onBack}){
-  const field = user.field;
-  const valid = step===1 ? user.name.trim() : step===2 ? user.field : step===3 ? user.university && user.year : (field.startsWith("Medical") ? user.medicalCourse : user.branch && user.specialization);
-  function previous(){ if(step>1){ setStep(step-1); return; } onBack(); }
-  function next(){ if(!valid) return; step<4?setStep(step+1):onDone(); }
-  const titles=["Let’s start with you","What are you studying?","Tell us about your college","Choose your learning track"];
-  const subtitles=["A name makes the experience feel a little more personal.","We’ll use this to tailor quests, roadmaps and recommendations.","Your campus helps power university rankings and battles.","Pick the path that matches what you want to build next."];
-  return <div className="onboard-v2"><div className="onboard-bg-grid"></div><div className="onboard-card-v2"><div className="onboard-top"><Logo/><div className="step-copy"><span>PROFILE SETUP</span><b>Step {step} of 4</b></div></div><div className="stepper-v2">{[1,2,3,4].map(n=><React.Fragment key={n}><span className={step>=n?"on":""}>{step>n?"✓":n}</span>{n<4&&<b className={step>n?"filled":""}></b>}</React.Fragment>)}</div><div className="onboard-heading"><div className="eyebrow">SET UP YOUR STUDENT PROFILE</div><h1>{titles[step-1]}</h1><p>{subtitles[step-1]}</p></div>
-    <div className="onboard-form">
-    {step===1 && <label>Your name<input autoFocus value={user.name} onChange={e=>setUser({...user,name:e.target.value})} placeholder="e.g. Sambhav Garg"/><small>We’ll use this to greet you inside EVОCORE.</small></label>}
-    {step===2 && <label>Field of study<select value={user.field} onChange={e=>setUser({...user,field:e.target.value,branch:"",specialization:"",medicalCourse:""})}><option>Engineering / Technology</option><option>Medical / Healthcare</option><option>Management / Commerce</option><option>Arts / Humanities</option><option>Science</option></select></label>}
-    {step===3 && <div className="form-grid"><label>University<select size="7" value={user.university} onChange={e=>setUser({...user,university:e.target.value})}><option value="">Select university</option>{universities.map(u=><option key={u}>{u}</option>)}</select></label><label>Year<select value={user.year} onChange={e=>setUser({...user,year:e.target.value})}><option value="">Select year</option><option>1st Year</option><option>2nd Year</option><option>3rd Year</option><option>4th Year</option><option>5th Year</option><option>Intern / Graduate</option></select></label></div>}
-    {step===4 && field==="Medical / Healthcare" && <label>Course<select size="8" value={user.medicalCourse} onChange={e=>setUser({...user,medicalCourse:e.target.value})}><option value="">Select course</option>{medicalCourses.map(x=><option key={x}>{x}</option>)}</select></label>}
-    {step===4 && field!=="Medical / Healthcare" && <div className="form-grid"><label>Branch<select size="7" value={user.branch} onChange={e=>setUser({...user,branch:e.target.value})}><option value="">Select branch</option>{branches.map(x=><option key={x}>{x}</option>)}</select></label><label>Specialization<select size="7" value={user.specialization} onChange={e=>setUser({...user,specialization:e.target.value})}><option value="">Select specialization</option>{specializations.map(x=><option key={x}>{x}</option>)}</select></label></div>}
-    </div>{!valid && <small className="validation-note">Please complete this step to continue.</small>}
-    <div className="flow-actions onboard-flow"><button className="flow-arrow" aria-label="Previous page" title="Previous page" onClick={previous}>←</button><div className="onboard-tip">You can change these details later.</div><button className="flow-arrow primary" aria-label="Next page" title={step===4?"Finish setup":"Next page"} onClick={next} disabled={!valid}>→</button></div>
-  </div></div>
+import Icon from "../components/Icon";
+import ChoiceGroup from "../components/ChoiceGroup";
+import { universities, branches, specializations, medicalCourses, studyYears } from "../data/projectData";
+import { BRAND } from "../data/brand";
+
+const fields = ["Engineering / Technology", "Medical / Healthcare", "Management / Commerce", "Arts / Humanities", "Science"];
+const fieldIcons = {
+  "Engineering / Technology": "chip", "Medical / Healthcare": "medical", "Management / Commerce": "commerce",
+  "Arts / Humanities": "arts", Science: "science",
+};
+
+function Onboarding({ user, setUser, step, setStep, onDone, onBack }) {
+  const isMedical = user.field === "Medical / Healthcare";
+
+  const valid =
+    step === 1
+      ? user.name.trim()
+      : step === 2
+        ? user.field
+        : step === 3
+          ? user.university && user.year
+          : isMedical
+            ? user.medicalCourse
+            : user.branch && user.specialization;
+
+  const titles = [
+    "Let’s start with you",
+    "What are you studying?",
+    "Tell us about your college",
+    "Choose your learning track"
+  ];
+
+  const subtitles = [
+    "A name makes the experience feel a little more personal.",
+    "We’ll use this to tailor quests, roadmaps and recommendations.",
+    "Your campus helps power university rankings and battles.",
+    "Pick the path that matches what you want to build next."
+  ];
+
+  const stepNames = ["You", "Study", "College", "Track"];
+
+  function previous() {
+    if (step > 1) {
+      setStep(step - 1);
+      return;
+    }
+
+    onBack();
+  }
+
+  function next() {
+    if (!valid) {
+      return;
+    }
+
+    if (step < 4) {
+      setStep(step + 1);
+      return;
+    }
+
+    onDone();
+  }
+
+  const set = (key) => (value) => setUser({ ...user, [key]: value });
+
+  return (
+    <div className="onboard-v2">
+      <div className="onboard-card-v2">
+        <div className="onboard-top">
+          <Logo tagline={false} />
+          <div className="step-copy">
+            <span>Profile setup</span>
+            <b>Step {step} of 4</b>
+          </div>
+        </div>
+
+        <ol className="stepper-v2" aria-label="Setup progress">
+          {[1, 2, 3, 4].map((number) => (
+            <li key={number} className={`${step >= number ? "on" : ""}${step === number ? " current" : ""}`} aria-current={step === number ? "step" : undefined}>
+              <span>{step > number ? <Icon name="check" size={14} strokeWidth={3} /> : number}</span>
+              <small>{stepNames[number - 1]}</small>
+            </li>
+          ))}
+        </ol>
+
+        <div className="onboard-heading">
+          <h1>{titles[step - 1]}</h1>
+          <p>{subtitles[step - 1]}</p>
+        </div>
+
+        <div className="onboard-form">
+          {step === 1 && (
+            <label className="form-field">
+              <span>Your name</span>
+              <input
+                autoFocus
+                value={user.name}
+                onChange={(event) => setUser({ ...user, name: event.target.value })}
+                onKeyDown={(event) => { if (event.key === "Enter") next(); }}
+                placeholder="e.g. Sambhav Garg"
+              />
+              <small>We’ll use this to greet you inside {BRAND}.</small>
+            </label>
+          )}
+
+          {step === 2 && (
+            <ChoiceGroup
+              label="Field of study" options={fields} icons={fieldIcons} value={user.field}
+              onChange={(value) => value !== user.field && setUser({ ...user, field: value, branch: "", specialization: "", medicalCourse: "" })}
+            />
+          )}
+
+          {step === 3 && (
+            <div className="form-grid">
+              <ChoiceGroup label="University" options={universities} value={user.university} onChange={set("university")} columns={1} scroll />
+              <ChoiceGroup label="Year" options={studyYears} value={user.year} onChange={set("year")} columns={1} />
+            </div>
+          )}
+
+          {step === 4 && isMedical && (
+            <ChoiceGroup label="Course" options={medicalCourses} value={user.medicalCourse} onChange={set("medicalCourse")} columns={2} />
+          )}
+
+          {step === 4 && !isMedical && (
+            <div className="form-grid">
+              <ChoiceGroup label="Branch" options={branches} value={user.branch} onChange={set("branch")} columns={1} scroll />
+              <ChoiceGroup label="Specialization" options={specializations} value={user.specialization} onChange={set("specialization")} columns={1} scroll />
+            </div>
+          )}
+        </div>
+
+        {!valid && (
+          <small className="validation-note" role="status">
+            Please complete this step to continue.
+          </small>
+        )}
+
+        <div className="flow-actions onboard-flow">
+          <button type="button" className="flow-arrow" aria-label="Previous page" title="Previous page" onClick={previous}>
+            <Icon name="back" size={18} />
+          </button>
+
+          <div className="onboard-tip">You can change these details later.</div>
+
+          <button
+            type="button" className="flow-arrow primary" aria-label={step === 4 ? "Finish setup" : "Next page"}
+            title={step === 4 ? "Finish setup" : "Next page"} onClick={next} disabled={!valid}
+          >
+            <Icon name={step === 4 ? "check" : "next"} size={18} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default Onboarding;
