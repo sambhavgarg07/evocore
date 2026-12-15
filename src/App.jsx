@@ -1,4 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { useDispatch } from "react-redux";
+import { useAppState } from "./context/AppStateContext";
+import { useTheme } from "./context/ThemeContext";
+import { fetchProgress, resetProgress, saveProfile, startSession, submitActivity } from "./state/store";
+import { setAuthToken } from "./services/api";
+import useProgress from "./hooks/useProgress";
 import { questData } from "./data/projectData";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
@@ -11,142 +18,265 @@ import Leaderboard from "./pages/Leaderboard";
 import Projects from "./pages/Projects";
 import Resources from "./pages/Resources";
 import Settings from "./pages/Settings";
+import Levels from "./pages/Levels";
+import NotFound from "./pages/NotFound";
+import { NoteDetail, NotesIndex, NotesLayout, NewNote } from "./pages/Notes";
 import Sidebar from "./components/Sidebar";
+import Topbar from "./components/Topbar";
+import ThemeToggle from "./components/ThemeToggle";
 import QuizModal from "./components/QuizModal";
 import CodingModal from "./components/CodingModal";
+import ChatBot from "./components/ChatBot";
+import ProtectedRoute from "./components/ProtectedRoute";
+import LoadError from "./components/LoadError";
 import "./styles.css";
 
 function App() {
-  const [screen, setScreen] = useState("landing");
-  const [navStack, setNavStack] = useState([{ screen: "landing", nav: "Home" }]);
-  const [navIndex, setNavIndex] = useState(0);
-  const [user, setUser] = useState({
-    name: "Sam",
-    email: "",
-    password: "",
-    university: "",
-    year: "",
-    field: "Engineering / Technology",
-    branch: "Computer Science / IT",
-    specialization: "Artificial Intelligence",
-    medicalCourse: "",
-  });
+  return (
+    <Routes>
+      <Route path="*" element={<AppShell />} />
+    </Routes>
+  );
+}
+
+function useRouteHistory() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const historyRef = useRef({ entries: [location.pathname], index: 0 });
+  const [historyState, setHistoryState] = useState({ index: 0, length: 1 });
+
+  useEffect(() => {
+    const history = historyRef.current;
+    if (navigationType === "PUSH") {
+      if (history.entries[history.index] !== location.pathname) {
+        history.entries = history.entries.slice(0, history.index + 1);
+        history.entries.push(location.pathname);
+        history.index += 1;
+      }
+    } else if (navigationType === "POP") {
+      const previousIndex = history.entries.lastIndexOf(location.pathname);
+      if (previousIndex >= 0) history.index = previousIndex;
+      else { history.entries = [location.pathname]; history.index = 0; }
+    } else {
+      history.entries[history.index] = location.pathname;
+    }
+    setHistoryState({ index: history.index, length: history.entries.length });
+  }, [location.key, location.pathname, navigationType]);
+
+  const goBack = useCallback(() => {
+    if (historyState.index > 0) navigate(-1);
+    else if (location.pathname !== "/") navigate("/", { replace: true });
+  }, [historyState.index, location.pathname, navigate]);
+  const goForward = useCallback(() => {
+    if (historyState.index < historyState.length - 1) navigate(1);
+  }, [historyState.index, historyState.length, navigate]);
+
+  return { goBack, goForward, canGoBack: historyState.index > 0 || location.pathname !== "/", canGoForward: historyState.index < historyState.length - 1 };
+}
+
+function AppShell() {
+  const location = useLocation();
+  const routerNavigate = useNavigate();
+  const { goBack, goForward, canGoBack, canGoForward } = useRouteHistory();
+  const appPath = location.pathname.match(/^\/app(?:\/([^/]+))?(?:\/([^/]+))?\/?$/);
+  const screen = location.pathname === "/" ? "landing"
+    : ["/login", "/signup", "/auth"].includes(location.pathname) ? "auth"
+      : location.pathname === "/onboarding" ? "onboarding"
+        : appPath ? "app" : "not-found";
+  const slug = appPath?.[1] || "home";
+  const pageNames = {
+    home: "Home", roadmaps: "Roadmaps", quests: "Quests", projects: "Projects",
+    "xp-levels": "XP & Levels", rewards: "Rewards", leaderboard: "Leaderboard",
+    resources: "Resources", settings: "Settings", notes: "Notes",
+  };
+  const activeNav = pageNames[slug] || "Home";
+  const { user, setUser, isAuthenticated, setIsAuthenticated } = useAppState();
+  const { theme, toggleTheme } = useTheme();
+  const dispatch = useDispatch();
+  // XP, coins, level, rank and completed quests all come from the API (see hooks/useProgress).
+  const progress = useProgress();
+  const { xp, coins, level, rank, completed, activities, reload } = progress;
   const [onboardStep, setOnboardStep] = useState(1);
   const [authMode, setAuthMode] = useState("login");
-  const [activeNav, setActiveNav] = useState("Home");
-  const [coins, setCoins] = useState(1310);
-  const [xp, setXp] = useState(2450);
-  const [level] = useState(12);
-  const [completed, setCompleted] = useState(new Set(["video"]));
   const [quizQuest, setQuizQuest] = useState(null);
   const [quizIndex, setQuizIndex] = useState(0);
   const [selected, setSelected] = useState(null);
-  const [quizScore, setQuizScore] = useState(0);
-  const [quizDone, setQuizDone] = useState(false);
-  const [codingOpen, setCodingOpen] = useState(false);
+  const [quizAnswers, setQuizAnswers] = useState([]);
+  const [quizResult, setQuizResult] = useState(null);
+  const [quizSubmitting, setQuizSubmitting] = useState(false);
+  const [quizError, setQuizError] = useState("");
+  const [codingQuest, setCodingQuest] = useState(null);
   const [code, setCode] = useState("// Write your answer here\nfunction solve(nums, target) {\n  // your code\n}");
   const [search, setSearch] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem("evocore-sidebar") === "collapsed"; } catch { return false; }
+  });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    try { localStorage.setItem("evocore-sidebar", sidebarCollapsed ? "collapsed" : "expanded"); } catch { /* optional preference */ }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => { setMobileNavOpen(false); }, [location.pathname]);
+
+  const logout = useCallback(() => {
+    setAuthToken(null);
+    dispatch(resetProgress());
+    setIsAuthenticated(false);
+    routerNavigate("/login");
+  }, [dispatch, routerNavigate, setIsAuthenticated]);
+
+  // Load the student's XP and the activity catalog as soon as they are signed in.
+  useEffect(() => { if (isAuthenticated) reload(); }, [isAuthenticated, reload]);
+
+  // If the server no longer recognises the session, send the student back to log in.
+  useEffect(() => { if (progress.error?.code === "UNAUTHENTICATED") logout(); }, [progress.error, logout]);
+
+  // Keep the server's copy of name / university current (used by the leaderboard).
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    const timer = setTimeout(() => dispatch(saveProfile({ name: user.name, university: user.university })), 800);
+    return () => clearTimeout(timer);
+  }, [dispatch, isAuthenticated, user.name, user.university]);
+
+  const rewardById = useMemo(() => Object.fromEntries(activities.map((item) => [item.id, { xp: item.xp, coins: item.coins }])), [activities]);
+  const themeControl = <ThemeToggle theme={theme} onToggle={toggleTheme} />;
+
+  function wrapPage(content, showFloatingThemeControl = true) {
+    return (
+      <div className={`site-theme theme-${theme}`}>
+        {showFloatingThemeControl && <div className="theme-control-float">{themeControl}</div>}
+        {content}
+      </div>
+    );
+  }
 
   const filteredQuests = useMemo(
-    () => questData.filter((quest) =>
-      `${quest.title} ${quest.subtitle}`.toLowerCase().includes(search.toLowerCase())
-    ),
-    [search]
+    () => questData
+      .filter((quest) => `${quest.title} ${quest.subtitle}`.toLowerCase().includes(search.toLowerCase()))
+      .map((quest) => ({ ...quest, reward: rewardById[quest.id] ?? null })),
+    [search, rewardById]
   );
 
-  function navigate(nextScreen, nextNav = activeNav) {
-    const route = { screen: nextScreen, nav: nextNav };
-    setNavStack((prev) => [...prev.slice(0, navIndex + 1), route]);
-    setNavIndex((index) => index + 1);
-    setScreen(nextScreen);
-    setActiveNav(nextNav);
-  }
-
-  function goBack() {
-    if (navIndex === 0) return;
-    const nextIndex = navIndex - 1;
-    const route = navStack[nextIndex];
-    setNavIndex(nextIndex);
-    setScreen(route.screen);
-    setActiveNav(route.nav);
-  }
-
-  function goForward() {
-    if (navIndex >= navStack.length - 1) return;
-    const nextIndex = navIndex + 1;
-    const route = navStack[nextIndex];
-    setNavIndex(nextIndex);
-    setScreen(route.screen);
-    setActiveNav(route.nav);
-  }
-
-  function startQuest(quest) {
-    if (completed.has(quest.id)) return;
-    if (quest.type === "coding") {
-      setCodingOpen(true);
+  const navigate = useCallback((nextScreen, nextNav = activeNav) => {
+    if (nextScreen === "auth") {
+      routerNavigate(authMode === "signup" ? "/signup" : "/login");
       return;
     }
+    if (nextScreen === "onboarding") {
+      routerNavigate("/onboarding");
+      return;
+    }
+    if (nextScreen === "app") {
+      const pageSlug = Object.entries(pageNames).find(([, name]) => name === nextNav)?.[0] || "home";
+      routerNavigate(`/app/${pageSlug}`);
+    }
+  }, [activeNav, authMode, routerNavigate]);
+
+  const goToNextPage = useCallback(() => {
+    if (canGoForward) {
+      goForward();
+      return;
+    }
+    if (screen !== "app") {
+      routerNavigate("/app/home");
+      return;
+    }
+    const dashboardPages = Object.values(pageNames);
+    const currentIndex = dashboardPages.indexOf(activeNav);
+    const nextPage = dashboardPages[(currentIndex + 1 + dashboardPages.length) % dashboardPages.length];
+    navigate("app", nextPage);
+  }, [activeNav, canGoForward, goForward, navigate, routerNavigate, screen]);
+
+  const resetQuiz = useCallback((quest) => {
     setQuizQuest(quest);
     setQuizIndex(0);
     setSelected(null);
-    setQuizScore(0);
-    setQuizDone(false);
-  }
+    setQuizAnswers([]);
+    setQuizResult(null);
+    setQuizSubmitting(false);
+    setQuizError("");
+  }, []);
 
-  function answerQuiz() {
-    if (selected === null) return;
-    const question = quizQuest.quiz[quizIndex];
-    const score = quizScore + (selected === question.answer ? 1 : 0);
+  const startQuest = useCallback((quest) => {
+    if (completed.has(quest.id)) return;
+    if (quest.type === "coding") {
+      setCodingQuest(quest);
+      return;
+    }
+    resetQuiz(quest);
+  }, [completed, resetQuiz]);
 
-    if (quizIndex === quizQuest.quiz.length - 1) {
-      setQuizScore(score);
-      setQuizDone(true);
-      if (score >= Math.ceil(quizQuest.quiz.length * 0.6)) {
-        setCompleted((prev) => new Set([...prev, quizQuest.id]));
-        setCoins((value) => value + getRewardCoins(quizQuest.reward));
-        setXp((value) => value + getRewardXp(quizQuest.reward));
-      }
+  // The server grades the quiz, decides the XP and coins, and refuses a second award for the same quest.
+  const answerQuiz = useCallback(async () => {
+    if (selected === null || quizSubmitting) return;
+    const answers = [...quizAnswers.slice(0, quizIndex), selected];
+    setQuizAnswers(answers);
+
+    if (quizIndex < quizQuest.quiz.length - 1) {
+      setQuizIndex((index) => index + 1);
+      setSelected(null);
       return;
     }
 
-    setQuizScore(score);
-    setQuizIndex((index) => index + 1);
-    setSelected(null);
-  }
+    setQuizSubmitting(true);
+    setQuizError("");
+    try {
+      setQuizResult(await dispatch(submitActivity({ activityId: quizQuest.id, answers })).unwrap());
+    } catch (failure) {
+      if (failure.code === "ALREADY_COMPLETED") dispatch(fetchProgress());
+      setQuizError(failure.message || "Couldn't submit your answers.");
+    } finally {
+      setQuizSubmitting(false);
+    }
+  }, [dispatch, quizAnswers, quizIndex, quizQuest, quizSubmitting, selected]);
 
-  function getRewardCoins(reward) {
-    return Number((reward.match(/\+(\d+)\s+coins/) || [])[1] || 0);
-  }
+  const submitCoding = useCallback(async () => {
+    try {
+      await dispatch(submitActivity({ activityId: codingQuest.id, code })).unwrap();
+    } catch (failure) {
+      if (failure.code === "ALREADY_COMPLETED") dispatch(fetchProgress());
+      throw failure;
+    }
+  }, [code, codingQuest, dispatch]);
 
-  function getRewardXp(reward) {
-    return Number((reward.match(/\+(\d+)\s+XP/) || [])[1] || 0);
-  }
+  if (screen === "not-found") return wrapPage(<NotFound />);
+  if (screen === "app" && !isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
 
   if (screen === "landing") {
-    return (
+    return wrapPage(
       <Landing
-        onNext={() => { setAuthMode("login"); navigate("auth"); }}
-        onLogin={() => { setAuthMode("login"); navigate("auth"); }}
-        onSignup={() => { setAuthMode("signup"); navigate("auth"); }}
-      />
+        themeControl={themeControl}
+        onNext={() => { setAuthMode("login"); routerNavigate("/login"); }}
+        onLogin={() => { setAuthMode("login"); routerNavigate("/login"); }}
+        onSignup={() => { setAuthMode("signup"); routerNavigate("/signup"); }}
+      />,
+      false
     );
   }
 
   if (screen === "auth") {
-    return (
+    return wrapPage(
       <Auth
-        mode={authMode}
-        setMode={setAuthMode}
+        mode={location.pathname === "/signup" ? "signup" : authMode}
+        setMode={(mode) => { setAuthMode(mode); routerNavigate(mode === "signup" ? "/signup" : "/login"); }}
         user={user}
         setUser={setUser}
-        onContinue={() => { setOnboardStep(1); navigate("onboarding"); }}
+        onContinue={async () => {
+          await dispatch(startSession({ email: user.email, name: user.name, university: user.university })).unwrap();
+          setIsAuthenticated(true);
+          setOnboardStep(1);
+          navigate("onboarding");
+        }}
         onBack={goBack}
       />
     );
   }
 
   if (screen === "onboarding") {
-    return (
+    return wrapPage(
       <Onboarding
         user={user}
         setUser={setUser}
@@ -159,56 +289,74 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <ProtectedRoute isAuthenticated={isAuthenticated}>
+    <div className={`site-theme theme-${theme}`}>
+    <div className={`app-shell theme-${theme}${sidebarCollapsed ? " is-collapsed" : ""}`}>
+      <a className="skip-link" href="#main">Skip to content</a>
       <Sidebar
         active={activeNav}
         setActive={(name) => navigate("app", name)}
         user={user}
+        level={level ?? "—"}
+        rankTitle={rank?.title ?? "Loading…"}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+        onLogout={logout}
       />
 
-      <main className="main">
-        <header className="topbar">
-          <div className="page-nav">
-            <button className="nav-arrow" onClick={goBack} disabled={navIndex === 0}>←</button>
-            <button className="nav-arrow" onClick={goForward} disabled={navIndex === navStack.length - 1}>→</button>
-          </div>
-          <div>
-            <h1>Good morning, {user.name || "Sam"}! 👋</h1>
-            <p>Keep learning, keep levelling up.</p>
-          </div>
-          <div className="top-actions">
-            <div className="search">
-              <span>⌕</span>
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search anything..." />
-            </div>
-            <button className="icon-btn">♧<i>2</i></button>
-            <div className="coin-pill">🪙 {coins.toLocaleString()}⌄</div>
-          </div>
-        </header>
+      <main className="main" id="main">
+        <Topbar
+          activeNav={activeNav}
+          canGoBack={canGoBack}
+          goBack={goBack}
+          goToNextPage={goToNextPage}
+          search={search}
+          setSearch={setSearch}
+          themeControl={themeControl}
+          notificationsOpen={notificationsOpen}
+          setNotificationsOpen={setNotificationsOpen}
+          coins={progress.ready ? coins : undefined}
+          xpThisWeek={progress.ready ? progress.xpThisWeek : undefined}
+          onOpenMenu={() => setMobileNavOpen(true)}
+        />
 
-        {activeNav === "Quests" ? (
-          <QuestsPage
+        {progress.error && progress.error.code !== "UNAUTHENTICATED" && <LoadError message={progress.error.message} onRetry={reload} />}
+
+        <Routes>
+          <Route path="app" element={<Navigate to="/app/home" replace />} />
+          <Route path="app/home" element={<Home
+            user={user}
             quests={filteredQuests}
             startQuest={startQuest}
+            navigateTo={(name) => navigate("app", name)}
+          />} />
+          <Route path="app/quests" element={(
+            <QuestsPage
+            quests={filteredQuests}
+            completed={completed}
+            startQuest={startQuest}
             onQuizHub={() => openQuiz(questData[0])}
-          />
-        ) : activeNav === "Roadmaps" ? <Roadmap />
-          : activeNav === "Rewards" ? <Rewards coins={coins} />
-          : activeNav === "Leaderboard" ? <Leaderboard />
-          : activeNav === "Projects" ? <Projects />
-          : activeNav === "Resources" ? <Resources />
-          : activeNav === "Settings" ? <Settings user={user} setUser={setUser} />
-          : <Home
-              user={user}
-              level={level}
-              xp={xp}
-              completed={completed}
-              quests={filteredQuests}
-              startQuest={startQuest}
-              navigateTo={(name) => navigate("app", name)}
-              coins={coins}
-            />}
+            />
+          )} />
+          <Route path="app/roadmaps" element={<Roadmap />} />
+          <Route path="app/rewards" element={<Rewards />} />
+          <Route path="app/leaderboard" element={<Leaderboard />} />
+          <Route path="app/projects" element={<Projects />} />
+          <Route path="app/xp-levels" element={<Levels />} />
+          <Route path="app/resources" element={<Resources />} />
+          <Route path="app/settings" element={<Settings user={user} setUser={setUser} />} />
+          <Route path="app/notes" element={<NotesLayout />}>
+            <Route index element={<NotesIndex />} />
+            <Route path="new" element={<NewNote />} />
+            <Route path=":noteId" element={<NoteDetail />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
       </main>
+
+      <ChatBot user={user} level={level} xp={xp} coins={coins} rankTitle={rank?.title} page={activeNav} />
 
       {quizQuest && (
         <QuizModal
@@ -216,35 +364,29 @@ function App() {
           index={quizIndex}
           selected={selected}
           setSelected={setSelected}
-          score={quizScore}
-          done={quizDone}
+          result={quizResult}
+          submitting={quizSubmitting}
+          error={quizError}
           answer={answerQuiz}
           close={() => setQuizQuest(null)}
         />
       )}
 
-      {codingOpen && (
+      {codingQuest && (
         <CodingModal
           code={code}
           setCode={setCode}
-          close={() => setCodingOpen(false)}
-          onComplete={() => {
-            setCodingOpen(false);
-            setCompleted((prev) => new Set([...prev, "git"]));
-            setCoins((value) => value + 30);
-            setXp((value) => value + 120);
-          }}
+          close={() => setCodingQuest(null)}
+          onSubmit={submitCoding}
         />
       )}
     </div>
+    </div>
+    </ProtectedRoute>
   );
 
   function openQuiz(quest) {
-    setQuizQuest(quest);
-    setQuizIndex(0);
-    setSelected(null);
-    setQuizScore(0);
-    setQuizDone(false);
+    resetQuiz(quest);
   }
 }
 
